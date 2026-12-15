@@ -22,7 +22,8 @@
           controller, addresses, NAT gateway, and VPC.
 
     - name: Locate AWS credentials
-      ansible.builtin.include_tasks: tasks/locate_credentials.yml
+      ansible.builtin.include_role:
+        name: aws_credentials
 
     - name: Destroy the environment
       environment: "{{ aws_environment }}"
