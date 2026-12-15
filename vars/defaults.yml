@@ -1,0 +1,26 @@
+---
+# Override any of these in vars/customer.yml.
+name_prefix: aap
+vpc_cidr: 10.20.0.0/16
+architecture: aarch64
+instance_type: ""
+volume_size_gb: 100
+volume_iops: 3000
+volume_throughput: 125
+service_user: aap
+termination_protection: true
+
+# Used by playbooks/hosts.yml. Override in vars/customer.yml.
+aap_hosts: []
+
+
+instance_type_defaults:
+  aarch64: m7g.xlarge
+  x86_64: m7i.xlarge
+
+ami_architecture:
+  aarch64: arm64
+  x86_64: x86_64
+
+# Red Hat's public AMI owner. Hourly images include the RHEL entitlement through RHUI.
+rhel_ami_owner: "309956199498"

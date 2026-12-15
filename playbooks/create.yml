@@ -1,0 +1,61 @@
+---
+# Creates the VPC (same role as vpc.yml) plus one controller host.
+# For network only, use playbooks/vpc.yml.
+- name: Create an AAP controller network and host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../vars/defaults.yml
+    - ../vars/customer.yml
+  module_defaults:
+    group/amazon.aws.aws:
+      region: "{{ aws_region }}"
+
+  tasks:
+    - name: Locate AWS credentials
+      ansible.builtin.include_tasks: tasks/locate_credentials.yml
+
+    - name: Create the controller environment
+      environment: "{{ aws_environment }}"
+      block:
+        - name: Set common tags
+          ansible.builtin.set_fact:
+            common_tags:
+              Project: "{{ name_prefix }}"
+              Topology: growth-all-in-one
+
+        - name: Build the VPC
+          ansible.builtin.include_role:
+            name: vpc
+
+        - name: Build the security group
+          ansible.builtin.include_role:
+            name: security
+
+        - name: Build access
+          ansible.builtin.include_role:
+            name: access
+
+        - name: Build the controller host
+          ansible.builtin.include_role:
+            name: instance
+          vars:
+            host_short_name: controller
+            created_hosts: []
+
+        - name: Write an AAP inventory fragment
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/../templates/inventory-fragment.ini.j2"
+            dest: "{{ playbook_dir }}/../output/inventory-fragment.ini"
+            mode: "0600"
+
+        - name: Show the result
+          ansible.builtin.debug:
+            msg:
+              - "Controller {{ controller_hostname }}"
+              - "Public address {{ controller_public_ip }}"
+              - "Instance {{ controller_instance_id }}"
+              - "SSH key {{ private_key_path }}"
+              - "Service account {{ service_user }}"
+              - "Inventory fragment output/inventory-fragment.ini"

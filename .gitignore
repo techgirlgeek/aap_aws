@@ -1,0 +1,9 @@
+.ansible-tmp/
+vars/customer.yml
+keys/*
+!keys/.gitkeep
+output/*
+!output/.gitkeep
+collections/ansible_collections
+*.retry
+*.pem

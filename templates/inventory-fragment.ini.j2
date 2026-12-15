@@ -1,0 +1,46 @@
+# Rendered by playbooks/create.yml.
+# Paste the host lines into a copy of the containerized installer inventory-growth file.
+# Generate the installer passwords in that inventory. Do not put them in this project.
+# Run the installer from the bundle directory, on the operator machine.
+# Leave ansible_connection unset so the installer SSHes to every host.
+
+[automationgateway]
+{{ controller_hostname }} ansible_host={{ controller_public_ip }} ansible_user={{ service_user }} ansible_ssh_private_key_file={{ private_key_path }} routable_hostname={{ controller_hostname }} receptor_peers='[]'
+
+[automationcontroller]
+{{ controller_hostname }}
+
+[automationhub]
+{{ controller_hostname }}
+
+[automationeda]
+{{ controller_hostname }}
+
+[automationmetrics]
+{{ controller_hostname }}
+
+[database]
+{{ controller_hostname }}
+
+[execution_nodes]
+{% if onprem_fqdn is defined and onprem_address is defined %}
+{{ onprem_fqdn }} ansible_host={{ onprem_address }} ansible_user={{ service_user }}{% if onprem_key_path is defined %} ansible_ssh_private_key_file={{ onprem_key_path }}{% endif %} routable_hostname={{ onprem_fqdn }} receptor_peers='["{{ controller_hostname }}"]'
+{% else %}
+# <execution-node-fqdn> ansible_host=<address-reachable-from-the-installer> ansible_user={{ service_user }} ansible_ssh_private_key_file=<path-to-onprem-key> routable_hostname=<execution-node-fqdn> receptor_peers='["{{ controller_hostname }}"]'
+{% endif %}
+
+[all:vars]
+ansible_user={{ service_user }}
+bundle_install=true
+bundle_dir='{{ '{{' }} lookup("ansible.builtin.env", "PWD") {{ '}}' }}/bundle'
+gateway_main_url=https://{{ controller_hostname }}
+gateway_pg_host={{ controller_hostname }}
+controller_pg_host={{ controller_hostname }}
+hub_pg_host={{ controller_hostname }}
+eda_pg_host={{ controller_hostname }}
+automationmetrics_pg_host={{ controller_hostname }}
+automationmetrics_controller_read_pg_host={{ controller_hostname }}
+hub_seed_collections=false
+redis_mode=standalone
+controller_percent_memory_capacity=0.5
+postgresql_admin_username=postgres

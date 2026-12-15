@@ -1,0 +1,30 @@
+---
+name_prefix: {{ name_prefix }}
+aws_region: {{ aws_region }}
+vpc_id: {{ vpc_id }}
+vpc_cidr: {{ vpc_cidr }}
+availability_zones:
+{% for zone in az_names[:2] %}
+  - {{ zone }}
+{% endfor %}
+internet_gateway_id: {{ igw_id }}
+nat_gateway_id: {{ nat_gateway_id }}
+public_route_table_id: {{ public_route_table_id }}
+private_route_table_id: {{ private_route_table_id }}
+subnets:
+  - name: {{ name_prefix }}-public-a
+    id: {{ public_subnet_ids[0] }}
+    cidr: {{ vpc_prefix }}.0.0/24
+    public: true
+  - name: {{ name_prefix }}-public-b
+    id: {{ public_subnet_ids[1] }}
+    cidr: {{ vpc_prefix }}.1.0/24
+    public: true
+  - name: {{ name_prefix }}-private-a
+    id: {{ private_subnet_ids[0] }}
+    cidr: {{ vpc_prefix }}.10.0/24
+    public: false
+  - name: {{ name_prefix }}-private-b
+    id: {{ private_subnet_ids[1] }}
+    cidr: {{ vpc_prefix }}.11.0/24
+    public: false

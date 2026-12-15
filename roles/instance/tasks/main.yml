@@ -1,0 +1,162 @@
+---
+- name: Resolve the host short name
+  ansible.builtin.set_fact:
+    host_short_name: "{{ host_short_name | default('controller') }}"
+    host_architecture: "{{ host_architecture | default(architecture) }}"
+    host_instance_type: "{{ host_instance_type | default(instance_type) }}"
+
+- name: Check the architecture
+  ansible.builtin.assert:
+    that:
+      - host_architecture in ['aarch64', 'x86_64']
+    fail_msg: "architecture must be aarch64 or x86_64."
+
+- name: Select the instance type for the architecture
+  ansible.builtin.set_fact:
+    resolved_instance_type: >-
+      {{
+        host_instance_type
+        if host_instance_type | length > 0
+        else instance_type_defaults[host_architecture]
+      }}
+    resolved_ami_architecture: "{{ ami_architecture[host_architecture] }}"
+    instance_name: "{{ name_prefix }}-{{ host_short_name }}"
+
+- name: Find the latest RHEL 9 hourly image for this architecture
+  amazon.aws.ec2_ami_info:
+    owners: "{{ rhel_ami_owner }}"
+    filters:
+      name: "RHEL-9.*Hourly2-GP3"
+      architecture: "{{ resolved_ami_architecture }}"
+      virtualization-type: hvm
+      root-device-type: ebs
+      state: available
+  register: ami_info
+
+- name: Select the newest matching image
+  ansible.builtin.set_fact:
+    matching_amis: >-
+      {{
+        ami_info.images
+        | rejectattr('name', 'search', 'SAP|BETA|HA-')
+        | sort(attribute='creation_date')
+      }}
+
+- name: Require an image
+  ansible.builtin.assert:
+    that:
+      - matching_amis | length > 0
+    fail_msg: "No RHEL 9 Hourly2 image was found for {{ resolved_ami_architecture }} in {{ aws_region }}."
+
+- name: Record the selected image
+  ansible.builtin.set_fact:
+    selected_ami: "{{ matching_amis | last }}"
+
+- name: Require the public subnet from the VPC facts
+  ansible.builtin.assert:
+    that:
+      - public_subnet_ids is defined
+      - public_subnet_ids | length > 0
+      - (public_subnet_ids | first) is match('^subnet-')
+      - security_group_id is defined
+      - security_group_id is match('^sg-')
+    fail_msg: >-
+      public_subnet_ids and security_group_id must come from the existing VPC
+      before a host can be launched. Re-run playbooks/vpc.yml if output/vpc.yml
+      is missing.
+
+- name: Record the launch subnet
+  ansible.builtin.set_fact:
+    launch_subnet_id: "{{ public_subnet_ids | first }}"
+
+- name: Launch the host
+  amazon.aws.ec2_instance:
+    name: "{{ instance_name }}"
+    state: started
+    wait: true
+    wait_timeout: 600
+    instance_type: "{{ resolved_instance_type }}"
+    image_id: "{{ selected_ami.image_id }}"
+    key_name: "{{ key_name }}"
+    iam_instance_profile: "{{ name_prefix }}-ssm"
+    termination_protection: "{{ termination_protection }}"
+    user_data: "{{ lookup('ansible.builtin.template', playbook_dir + '/../templates/user-data.yaml.j2') }}"
+    metadata_options:
+      http_endpoint: enabled
+      http_tokens: required
+    # vpc_subnet_id is required here. network_interfaces.subnet_id alone was
+    # ignored by amazon.aws and the module looked for a default VPC subnet.
+    vpc_subnet_id: "{{ launch_subnet_id }}"
+    security_group: "{{ security_group_id }}"
+    network_interfaces:
+      - device_index: 0
+        subnet_id: "{{ launch_subnet_id }}"
+        assign_public_ip: true
+        groups:
+          - "{{ security_group_id }}"
+    volumes:
+      - device_name: /dev/sda1
+        ebs:
+          volume_size: "{{ volume_size_gb }}"
+          volume_type: gp3
+          iops: "{{ volume_iops }}"
+          throughput: "{{ volume_throughput }}"
+          encrypted: true
+          delete_on_termination: true
+    tags: >-
+      {{
+        common_tags | combine({
+          'Name': instance_name,
+          'Architecture': host_architecture,
+          'Host': host_short_name
+        })
+      }}
+  register: instance_result
+
+- name: Record the instance id
+  ansible.builtin.set_fact:
+    controller_instance_id: "{{ instance_result.instance_ids[0] }}"
+
+- name: Associate a stable public address
+  amazon.aws.ec2_eip:
+    in_vpc: true
+    device_id: "{{ controller_instance_id }}"
+    reuse_existing_ip_allowed: true
+    allow_reassociation: true
+    tag_name: Name
+    tag_value: "{{ instance_name }}-eip"
+    tags: "{{ common_tags | combine({'Name': instance_name + '-eip', 'Host': host_short_name}) }}"
+  register: eip_result
+
+- name: Read the instance after the address is attached
+  amazon.aws.ec2_instance_info:
+    instance_ids:
+      - "{{ controller_instance_id }}"
+  register: instance_info
+
+- name: Record the public name and address
+  ansible.builtin.set_fact:
+    controller_public_ip: "{{ eip_result.public_ip }}"
+    controller_hostname: >-
+      {{
+        instance_info.instances[0].public_dns_name
+        if instance_info.instances[0].public_dns_name | default('') | length > 0
+        else 'ec2-' + (eip_result.public_ip | replace('.', '-')) + '.' + aws_region + '.compute.amazonaws.com'
+      }}
+
+- name: Append this host to the result list
+  ansible.builtin.set_fact:
+    created_hosts: >-
+      {{
+        (created_hosts | default([])) + [{
+          'name': host_short_name,
+          'instance_name': instance_name,
+          'instance_id': controller_instance_id,
+          'public_ip': controller_public_ip,
+          'hostname': controller_hostname,
+          'architecture': host_architecture,
+          'instance_type': resolved_instance_type,
+          'private_key_path': private_key_path,
+          'service_user': service_user
+        }]
+      }}

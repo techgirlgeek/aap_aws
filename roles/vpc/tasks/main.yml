@@ -1,0 +1,145 @@
+---
+- name: Check required network settings
+  ansible.builtin.assert:
+    that:
+      - aws_region is defined
+      - aws_region | length > 0
+      - vpc_cidr is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}/16$')
+    fail_msg: Set aws_region in vars/customer.yml. vpc_cidr must be a /16.
+
+- name: Choose two availability zones
+  amazon.aws.aws_az_info:
+  register: az_info
+
+- name: Record the availability zones
+  ansible.builtin.set_fact:
+    az_names: >-
+      {{
+        az_info.availability_zones
+        | selectattr('state', 'equalto', 'available')
+        | map(attribute='zone_name')
+        | list
+        | sort
+      }}
+
+- name: Require two availability zones
+  ansible.builtin.assert:
+    that:
+      - az_names | length >= 2
+    fail_msg: "Region {{ aws_region }} does not have two available zones."
+
+- name: Create the VPC
+  amazon.aws.ec2_vpc_net:
+    name: "{{ name_prefix }}-vpc"
+    cidr_block:
+      - "{{ vpc_cidr }}"
+    dns_hostnames: true
+    dns_support: true
+    tags: "{{ common_tags | combine({'Name': name_prefix + '-vpc'}) }}"
+  register: vpc_result
+
+- name: Record the VPC id
+  ansible.builtin.set_fact:
+    vpc_id: "{{ vpc_result.vpc.id }}"
+
+- name: Derive /24 subnet prefixes from the VPC /16
+  ansible.builtin.set_fact:
+    vpc_prefix: "{{ vpc_cidr.split('.')[0] }}.{{ vpc_cidr.split('.')[1] }}"
+
+- name: Create subnets
+  amazon.aws.ec2_vpc_subnet:
+    vpc_id: "{{ vpc_id }}"
+    cidr: "{{ item.cidr }}"
+    az: "{{ item.az }}"
+    map_public: "{{ item.public }}"
+    tags: "{{ common_tags | combine({'Name': item.name, 'Role': item.role}) }}"
+  loop:
+    - name: "{{ name_prefix }}-public-a"
+      cidr: "{{ vpc_prefix }}.0.0/24"
+      az: "{{ az_names[0] }}"
+      public: true
+      role: public
+    - name: "{{ name_prefix }}-public-b"
+      cidr: "{{ vpc_prefix }}.1.0/24"
+      az: "{{ az_names[1] }}"
+      public: true
+      role: public
+    - name: "{{ name_prefix }}-private-a"
+      cidr: "{{ vpc_prefix }}.10.0/24"
+      az: "{{ az_names[0] }}"
+      public: false
+      role: private
+    - name: "{{ name_prefix }}-private-b"
+      cidr: "{{ vpc_prefix }}.11.0/24"
+      az: "{{ az_names[1] }}"
+      public: false
+      role: private
+  loop_control:
+    label: "{{ item.name }}"
+  register: subnet_results
+
+- name: Record subnet ids
+  ansible.builtin.set_fact:
+    public_subnet_ids: "{{ subnet_results.results[:2] | map(attribute='subnet.id') | list }}"
+    private_subnet_ids: "{{ subnet_results.results[2:] | map(attribute='subnet.id') | list }}"
+
+- name: Create and attach the internet gateway
+  amazon.aws.ec2_vpc_igw:
+    vpc_id: "{{ vpc_id }}"
+    state: present
+    tags: "{{ common_tags | combine({'Name': name_prefix + '-igw'}) }}"
+  register: igw_result
+
+- name: Record the internet gateway id
+  ansible.builtin.set_fact:
+    igw_id: "{{ igw_result.gateway_id }}"
+
+- name: Create the public route table
+  amazon.aws.ec2_vpc_route_table:
+    vpc_id: "{{ vpc_id }}"
+    tags: "{{ common_tags | combine({'Name': name_prefix + '-public'}) }}"
+    subnets: "{{ public_subnet_ids }}"
+    routes:
+      - dest: 0.0.0.0/0
+        gateway_id: "{{ igw_id }}"
+  register: public_rt_result
+
+- name: Create the NAT gateway in the first public subnet
+  amazon.aws.ec2_vpc_nat_gateway:
+    state: present
+    subnet_id: "{{ public_subnet_ids[0] }}"
+    if_exist_do_not_create: true
+    wait: true
+    wait_timeout: 600
+    tags: "{{ common_tags | combine({'Name': name_prefix + '-nat'}) }}"
+  register: nat_result
+
+- name: Record route and NAT ids
+  ansible.builtin.set_fact:
+    public_route_table_id: "{{ public_rt_result.route_table.id }}"
+    nat_gateway_id: "{{ nat_result.nat_gateway_id }}"
+
+- name: Create the private route table
+  amazon.aws.ec2_vpc_route_table:
+    vpc_id: "{{ vpc_id }}"
+    tags: "{{ common_tags | combine({'Name': name_prefix + '-private'}) }}"
+    subnets: "{{ private_subnet_ids }}"
+    routes:
+      - dest: 0.0.0.0/0
+        gateway_id: "{{ nat_gateway_id }}"
+  register: private_rt_result
+
+- name: Record the private route table id
+  ansible.builtin.set_fact:
+    private_route_table_id: "{{ private_rt_result.route_table.id }}"
+
+- name: Add an S3 gateway endpoint
+  amazon.aws.ec2_vpc_endpoint:
+    state: present
+    vpc_id: "{{ vpc_id }}"
+    service: "com.amazonaws.{{ aws_region }}.s3"
+    vpc_endpoint_type: Gateway
+    route_table_ids:
+      - "{{ public_route_table_id }}"
+      - "{{ private_route_table_id }}"
+    tags: "{{ common_tags | combine({'Name': name_prefix + '-s3'}) }}"

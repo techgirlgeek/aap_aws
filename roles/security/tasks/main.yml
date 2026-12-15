@@ -1,0 +1,50 @@
+---
+- name: Check the operator CIDR
+  ansible.builtin.assert:
+    that:
+      - operator_cidr is defined
+      - operator_cidr is match('^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$')
+    fail_msg: Set operator_cidr in vars/customer.yml before creating hosts.
+
+- name: Create the controller security group
+  amazon.aws.ec2_security_group:
+    name: "{{ name_prefix }}-controller"
+    description: AAP all-in-one controller
+    vpc_id: "{{ vpc_id }}"
+    purge_rules: true
+    rules:
+      - proto: tcp
+        from_port: 22
+        to_port: 22
+        cidr_ip: "{{ operator_cidr }}"
+        rule_desc: Operator SSH
+      - proto: tcp
+        from_port: 443
+        to_port: 443
+        cidr_ip: "{{ operator_cidr }}"
+        rule_desc: Operator HTTPS
+      - proto: tcp
+        from_port: 443
+        to_port: 443
+        cidr_ip: "{{ vpc_cidr }}"
+        rule_desc: VPC clients to platform gateway
+      - proto: tcp
+        from_port: 27199
+        to_port: 27199
+        cidr_ip: "{{ operator_cidr }}"
+        rule_desc: Execution node Receptor
+      - proto: tcp
+        from_port: 8446
+        to_port: 8446
+        cidr_ip: "{{ operator_cidr }}"
+        rule_desc: Installer to gateway API
+    rules_egress:
+      - proto: all
+        cidr_ip: 0.0.0.0/0
+        rule_desc: Outbound internet for install and jobs
+    tags: "{{ common_tags | combine({'Name': name_prefix + '-controller'}) }}"
+  register: sg_result
+
+- name: Record the security group id
+  ansible.builtin.set_fact:
+    security_group_id: "{{ sg_result.group_id }}"

@@ -1,0 +1,45 @@
+---
+# Creates the VPC, subnets, internet gateway, NAT gateway, route tables, and
+# S3 endpoint for this name_prefix. Does not launch instances.
+- name: Create an AAP VPC
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../vars/defaults.yml
+    - ../vars/customer.yml
+  module_defaults:
+    group/amazon.aws.aws:
+      region: "{{ aws_region }}"
+
+  tasks:
+    - name: Locate AWS credentials
+      ansible.builtin.include_tasks: tasks/locate_credentials.yml
+
+    - name: Create the VPC
+      environment: "{{ aws_environment }}"
+      block:
+        - name: Set common tags
+          ansible.builtin.set_fact:
+            common_tags:
+              Project: "{{ name_prefix }}"
+              Topology: shared-network
+
+        - name: Build the VPC
+          ansible.builtin.include_role:
+            name: vpc
+
+        - name: Record the VPC for later host plays
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/../templates/vpc-facts.yml.j2"
+            dest: "{{ playbook_dir }}/../output/vpc.yml"
+            mode: "0644"
+
+        - name: Show the result
+          ansible.builtin.debug:
+            msg:
+              - "VPC {{ vpc_id }} {{ vpc_cidr }}"
+              - "Public subnets {{ public_subnet_ids | join(', ') }}"
+              - "Private subnets {{ private_subnet_ids | join(', ') }}"
+              - "NAT {{ nat_gateway_id }}"
+              - "Facts file output/vpc.yml"

@@ -1,0 +1,9 @@
+#cloud-config
+users:
+  - name: {{ service_user }}
+    gecos: AAP service account
+    groups: [wheel]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - "{{ service_public_key }}"
