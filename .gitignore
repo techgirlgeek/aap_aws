@@ -1,5 +1,6 @@
 .ansible-tmp/
 vars/customer.yml
+vars/seed.yml
 keys/*
 !keys/.gitkeep
 output/*

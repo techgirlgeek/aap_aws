@@ -1,0 +1,12 @@
+---
+# Lightweight play for Bridge POC job templates. Safe to run against any
+# inventory the machine credential can reach.
+- name: Bridge POC hello
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: Show who we are
+      ansible.builtin.debug:
+        msg: >-
+          Bridge POC seed job on {{ inventory_hostname }}
+          ({{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }})

@@ -105,3 +105,18 @@ ansible-playbook playbooks/destroy.yml -e confirm_destroy=true
 This terminates every instance tagged with the project, releases their addresses, deletes the NAT gateway and its address, and deletes the VPC, security group, key pair, and Session Manager role for this prefix. The local private key is left on disk.
 
 A NAT gateway starts billing as soon as create or vpc finishes. Destroy is how you stop that charge.
+
+## Seed AAP 2.5 for Bridge
+
+After the 2.5 RPM install is up, populate a small org / credential / inventory / project / job template set for AAP Bridge testing. The project points at this repo (`https://github.com/techgirlgeek/aap_aws.git`); the job runs `playbooks/demo_hello.yml`.
+
+Commit and push `playbooks/demo_hello.yml` before seeding so the controller can sync it.
+
+```bash
+source .venv/bin/activate
+ansible-galaxy collection install -r collections/requirements.yml -p collections
+export AAP_ADMIN_PASSWORD='...'   # same value as admin_password in the 2.5 inventory
+ansible-playbook playbooks/seed_aap25.yml
+```
+
+Optional overrides: `cp vars/seed.yml.example vars/seed.yml`. For a private GitHub repo, set `seed_scm_username` / `seed_scm_password` (PAT) there or with `-e`.

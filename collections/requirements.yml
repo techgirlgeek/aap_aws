@@ -2,3 +2,7 @@
 collections:
   - name: amazon.aws
     version: "11.5.1"
+  # Same controller API modules as ansible.controller; installs from Galaxy
+  # without Automation Hub credentials.
+  - name: awx.awx
+    version: ">=24.6.0"

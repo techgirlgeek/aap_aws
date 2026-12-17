@@ -1,0 +1,165 @@
+---
+# Populate AAP 2.5 with a small set of objects for an AAP Bridge migration POC.
+# Run from the laptop against the public 2.5 gateway URL.
+#
+#   source .venv/bin/activate
+#   ansible-galaxy collection install -r collections/requirements.yml -p collections
+#   export AAP_ADMIN_PASSWORD='...'   # same as admin_password in the 2.5 inventory
+#   ansible-playbook playbooks/seed_aap25.yml
+#
+# Optional: cp vars/seed.yml.example vars/seed.yml and edit overrides.
+- name: Seed AAP 2.5 for Bridge POC
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../vars/defaults.yml
+  vars:
+    seed_organization: Bridge Migration POC
+    seed_scm_url: https://github.com/techgirlgeek/aap_aws.git
+    seed_scm_branch: main
+    seed_project_name: aap-aws
+    seed_inventory_name: bridge-poc
+    seed_job_template_name: bridge-poc-hello
+    seed_machine_credential_name: bridge-poc-ssh
+    seed_scm_credential_name: bridge-poc-scm
+    seed_ssh_user: aap
+    seed_ssh_private_key_file: "{{ playbook_dir }}/../keys/aap-controller"
+    aap_admin_username: admin
+    aap_admin_password: "{{ lookup('ansible.builtin.env', 'AAP_ADMIN_PASSWORD') }}"
+
+  pre_tasks:
+    - name: Load host facts (named to avoid clobbering Ansible hosts)
+      ansible.builtin.include_vars:
+        file: ../output/hosts.yml
+        name: aap_aws
+
+    - name: Load optional seed overrides
+      ansible.builtin.include_vars:
+        file: ../vars/seed.yml
+      when: (playbook_dir ~ '/../vars/seed.yml') is exists
+
+    - name: Resolve gateway API URL from output/hosts.yml
+      ansible.builtin.set_fact:
+        aap_controller_host: >-
+          {{ aap_controller_host
+             | default(
+                 'https://'
+                 ~ (aap_aws.hosts | selectattr('name', 'equalto', 'aap25-gateway') | first).hostname
+               ) }}
+        seed_managed_hosts: "{{ aap_aws.hosts }}"
+
+    - name: Require admin password and SSH key
+      ansible.builtin.assert:
+        that:
+          - aap_admin_password | length > 0
+          - seed_ssh_private_key_file is exists
+        fail_msg: >-
+          Set AAP_ADMIN_PASSWORD (or aap_admin_password) and ensure
+          {{ seed_ssh_private_key_file }} exists.
+
+  module_defaults:
+    group/awx.awx.controller:
+      controller_host: "{{ aap_controller_host }}"
+      controller_username: "{{ aap_admin_username }}"
+      controller_password: "{{ aap_admin_password }}"
+      validate_certs: false
+
+  tasks:
+    - name: Organization
+      awx.awx.organization:
+        name: "{{ seed_organization }}"
+        state: present
+
+    - name: Machine credential (SSH into POC hosts)
+      awx.awx.credential:
+        name: "{{ seed_machine_credential_name }}"
+        description: Bridge POC SSH key for managed nodes
+        organization: "{{ seed_organization }}"
+        credential_type: Machine
+        inputs:
+          username: "{{ seed_ssh_user }}"
+          ssh_key_data: "{{ lookup('ansible.builtin.file', seed_ssh_private_key_file) }}"
+        state: present
+
+    - name: Source control credential (optional, for private SCM)
+      awx.awx.credential:
+        name: "{{ seed_scm_credential_name }}"
+        description: Bridge POC SCM credential
+        organization: "{{ seed_organization }}"
+        credential_type: Source Control
+        inputs:
+          username: "{{ seed_scm_username }}"
+          password: "{{ seed_scm_password }}"
+        state: present
+      when:
+        - seed_scm_username is defined
+        - seed_scm_username | length > 0
+        - seed_scm_password is defined
+        - seed_scm_password | length > 0
+
+    - name: Inventory
+      awx.awx.inventory:
+        name: "{{ seed_inventory_name }}"
+        description: Hosts reachable from the 2.5 controller for Bridge POC
+        organization: "{{ seed_organization }}"
+        state: present
+
+    - name: Inventory hosts (private addresses from output/hosts.yml)
+      awx.awx.host:
+        name: "{{ item.name }}"
+        inventory: "{{ seed_inventory_name }}"
+        variables: |
+          ansible_host: {{ item.private_ip }}
+          ansible_user: {{ seed_ssh_user }}
+        state: present
+      loop: "{{ seed_managed_hosts }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.private_ip }})"
+
+    - name: Project from committed aap_aws repo
+      awx.awx.project:
+        name: "{{ seed_project_name }}"
+        description: aap-aws repo used for Bridge POC job content
+        organization: "{{ seed_organization }}"
+        scm_type: git
+        scm_url: "{{ seed_scm_url }}"
+        scm_branch: "{{ seed_scm_branch }}"
+        scm_credential: >-
+          {{ seed_scm_credential_name
+             if (seed_scm_username is defined and seed_scm_username | length > 0
+                 and seed_scm_password is defined and seed_scm_password | length > 0)
+             else omit }}
+        scm_update_on_launch: true
+        update_project: true
+        wait: true
+        state: present
+
+    - name: Job template
+      awx.awx.job_template:
+        name: "{{ seed_job_template_name }}"
+        description: Minimal JT to exercise Bridge migration of creds + jobs
+        organization: "{{ seed_organization }}"
+        project: "{{ seed_project_name }}"
+        playbook: playbooks/demo_hello.yml
+        inventory: "{{ seed_inventory_name }}"
+        credentials:
+          - "{{ seed_machine_credential_name }}"
+        ask_credential_on_launch: false
+        state: present
+
+    - name: Launch the job template once (creates job history for Bridge)
+      awx.awx.job_launch:
+        job_template: "{{ seed_job_template_name }}"
+        wait: true
+      register: seed_job
+
+    - name: Summarize
+      ansible.builtin.debug:
+        msg:
+          - "API: {{ aap_controller_host }}"
+          - "Organization: {{ seed_organization }}"
+          - "Project: {{ seed_project_name }} <- {{ seed_scm_url }}"
+          - "Inventory: {{ seed_inventory_name }} ({{ seed_managed_hosts | length }} hosts)"
+          - "Job template: {{ seed_job_template_name }}"
+          - "Launch id={{ seed_job.id | default('n/a') }} status={{ seed_job.status | default('n/a') }}"

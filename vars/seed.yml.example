@@ -1,0 +1,24 @@
+---
+# Copy to vars/seed.yml (gitignored) or pass the same keys with -e.
+#
+# Admin password for the 2.5 platform (gateway / controller). Never commit it.
+#   export AAP_ADMIN_PASSWORD='...'
+#   # or: -e aap_admin_password='...'
+
+# Optional overrides. Defaults are derived from output/hosts.yml and this repo.
+# aap_controller_host: https://ec2-18-117-50-71.us-east-2.compute.amazonaws.com
+# aap_admin_username: admin
+# seed_organization: Bridge Migration POC
+# seed_scm_url: https://github.com/techgirlgeek/aap_aws.git
+# seed_scm_branch: main
+# seed_project_name: aap-aws
+# seed_inventory_name: bridge-poc
+# seed_job_template_name: bridge-poc-hello
+# seed_machine_credential_name: bridge-poc-ssh
+# seed_scm_credential_name: bridge-poc-scm
+# seed_ssh_user: aap
+# seed_ssh_private_key_file: keys/aap-controller
+
+# Private GitHub repo: set a PAT (or leave both unset for a public clone).
+# seed_scm_username: git
+# seed_scm_password: ghp_...
