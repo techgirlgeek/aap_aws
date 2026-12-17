@@ -119,4 +119,6 @@ export AAP_ADMIN_PASSWORD='...'   # same value as admin_password in the 2.5 inve
 ansible-playbook playbooks/seed_aap25.yml
 ```
 
+The playbook targets the **gateway** HTTPS URL. Organizations are created via `/api/gateway/v1/organizations/` (controller org POST is 403 on 2.5). Controller objects use `CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX=/api/controller/`.
+
 Optional overrides: `cp vars/seed.yml.example vars/seed.yml`. For a private GitHub repo, set `seed_scm_username` / `seed_scm_password` (PAT) there or with `-e`.
