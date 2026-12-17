@@ -66,15 +66,26 @@ hash -r
 ansible-playbook playbooks/hosts.yml
 ```
 
-Example list for an AAP 2.5 host and an AAP 2.7 host:
+Example list for an AAP 2.5 RPM growth topology (one VM per component) plus an
+AAP 2.7 containerized all-in-one host:
 
 ```yaml
 aap_hosts:
-  - name: aap25
+  - name: aap25-gateway
+  - name: aap25-controller
+  - name: aap25-hub
+  - name: aap25-eda
+  - name: aap25-database
   - name: aap27
 ```
 
 Shared SSH key: `keys/<prefix>-controller`. Host summary: `output/hosts.yml`.
+
+Set `elastic_ip: true` only on hosts that must accept connections from outside
+the VPC (typically the 2.5 gateway and the 2.7 all-in-one). Other nodes use a
+private subnet and the NAT gateway. That keeps you under the common five
+Elastic IP quota (NAT already uses one). Run the 2.5 RPM installer from the
+gateway host so it can SSH to the private nodes over the VPC.
 
 ## Create VPC plus one controller
 

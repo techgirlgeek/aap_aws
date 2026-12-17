@@ -9,7 +9,9 @@ hosts:
   - name: {{ host.name }}
     instance_name: {{ host.instance_name }}
     instance_id: {{ host.instance_id }}
-    public_ip: {{ host.public_ip }}
+    elastic_ip: {{ host.elastic_ip }}
+    public_ip: "{{ host.public_ip }}"
+    private_ip: {{ host.private_ip }}
     hostname: {{ host.hostname }}
     architecture: {{ host.architecture }}
     instance_type: {{ host.instance_type }}

@@ -1,39 +1,27 @@
 ---
 # Copy this file to vars/customer.yml. That copy is gitignored.
-# Put credentials in the normal AWS credential chain, not in this file.
-#
-#   export AWS_SHARED_CREDENTIALS_FILE=/path/on/this/machine/credentials
-#   export AWS_PROFILE=default          # optional
-#
-# aws_region: which region to build in
-# operator_cidr: the public address of the network that will SSH, open the UI,
-#                run the installer, and originate the execution-node mesh.
-#                From that machine: curl -4 ifconfig.me  then append /32.
-#                Required before playbooks/hosts.yml or playbooks/create.yml.
-#                Not required for playbooks/vpc.yml.
-
 aws_region: us-east-1
 operator_cidr: 203.0.113.10/32
 
-# Optional network overrides:
-# name_prefix: customer-aap
-# vpc_cidr: 10.20.0.0/16
+# architecture: x86_64
+# instance_type: m7i.xlarge
 
-# Default architecture for hosts that do not set their own.
-# architecture: aarch64
-# instance_type: m7g.xlarge
-# volume_size_gb: 100
-
-# Hosts to create with playbooks/hosts.yml into an existing VPC.
-# Each entry needs a name. Architecture and instance_type are optional overrides.
-# AWS Name tags become <name_prefix>-<name>, for example aap-aap25.
+# elastic_ip: true  -> public subnet + Elastic IP (operator SSH / UI)
+# elastic_ip: false -> private subnet via NAT (reach from a public host)
+#
+# AWS accounts often allow only five Elastic IPs per region. The NAT gateway
+# consumes one, so keep public EIPs to the hosts that must accept inbound
+# connections from outside the VPC.
 aap_hosts:
-  - name: aap25
-    # architecture: x86_64
+  - name: aap25-gateway
+    elastic_ip: true
+  - name: aap25-controller
+    elastic_ip: false
+  - name: aap25-hub
+    elastic_ip: false
+  - name: aap25-eda
+    elastic_ip: false
+  - name: aap25-database
+    elastic_ip: false
   - name: aap27
-    # architecture: aarch64
-
-# Optional on-premises execution node for the single-host inventory fragment:
-# onprem_fqdn: execution.example.com
-# onprem_address: 192.0.2.40
-# onprem_key_path: /path/to/onprem/private/key
+    elastic_ip: true

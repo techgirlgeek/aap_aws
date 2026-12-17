@@ -4,6 +4,7 @@
     host_short_name: "{{ host_short_name | default('controller') }}"
     host_architecture: "{{ host_architecture | default(architecture) }}"
     host_instance_type: "{{ host_instance_type | default(instance_type) }}"
+    host_elastic_ip: "{{ host_elastic_ip | default(true) | bool }}"
 
 - name: Check the architecture
   ansible.builtin.assert:
@@ -52,22 +53,27 @@
   ansible.builtin.set_fact:
     selected_ami: "{{ matching_amis | last }}"
 
-- name: Require the public subnet from the VPC facts
+- name: Require the subnet lists from the VPC facts
   ansible.builtin.assert:
     that:
       - public_subnet_ids is defined
       - public_subnet_ids | length > 0
       - (public_subnet_ids | first) is match('^subnet-')
-      - security_group_id is defined
+      - (not host_elastic_ip) or (security_group_id is defined)
       - security_group_id is match('^sg-')
+      - host_elastic_ip or (private_subnet_ids is defined and private_subnet_ids | length > 0)
     fail_msg: >-
-      public_subnet_ids and security_group_id must come from the existing VPC
-      before a host can be launched. Re-run playbooks/vpc.yml if output/vpc.yml
-      is missing.
+      Public hosts need a public subnet. Private hosts need a private subnet
+      (NAT). Re-run playbooks/vpc.yml if output/vpc.yml is missing.
 
 - name: Record the launch subnet
   ansible.builtin.set_fact:
-    launch_subnet_id: "{{ public_subnet_ids | first }}"
+    launch_subnet_id: >-
+      {{
+        public_subnet_ids | first
+        if host_elastic_ip
+        else private_subnet_ids | first
+      }}
 
 - name: Launch the host
   amazon.aws.ec2_instance:
@@ -84,14 +90,12 @@
     metadata_options:
       http_endpoint: enabled
       http_tokens: required
-    # vpc_subnet_id is required here. network_interfaces.subnet_id alone was
-    # ignored by amazon.aws and the module looked for a default VPC subnet.
     vpc_subnet_id: "{{ launch_subnet_id }}"
     security_group: "{{ security_group_id }}"
     network_interfaces:
       - device_index: 0
         subnet_id: "{{ launch_subnet_id }}"
-        assign_public_ip: true
+        assign_public_ip: "{{ host_elastic_ip }}"
         groups:
           - "{{ security_group_id }}"
     volumes:
@@ -108,7 +112,8 @@
         common_tags | combine({
           'Name': instance_name,
           'Architecture': host_architecture,
-          'Host': host_short_name
+          'Host': host_short_name,
+          'ElasticIP': host_elastic_ip | string
         })
       }}
   register: instance_result
@@ -118,6 +123,7 @@
     controller_instance_id: "{{ instance_result.instance_ids[0] }}"
 
 - name: Associate a stable public address
+  when: host_elastic_ip
   amazon.aws.ec2_eip:
     in_vpc: true
     device_id: "{{ controller_instance_id }}"
@@ -128,20 +134,34 @@
     tags: "{{ common_tags | combine({'Name': instance_name + '-eip', 'Host': host_short_name}) }}"
   register: eip_result
 
-- name: Read the instance after the address is attached
+- name: Read the instance after networking is ready
   amazon.aws.ec2_instance_info:
     instance_ids:
       - "{{ controller_instance_id }}"
   register: instance_info
 
-- name: Record the public name and address
+- name: Record addresses for a public host
+  when: host_elastic_ip
   ansible.builtin.set_fact:
     controller_public_ip: "{{ eip_result.public_ip }}"
+    controller_private_ip: "{{ instance_info.instances[0].private_ip_address }}"
     controller_hostname: >-
       {{
         instance_info.instances[0].public_dns_name
         if instance_info.instances[0].public_dns_name | default('') | length > 0
         else 'ec2-' + (eip_result.public_ip | replace('.', '-')) + '.' + aws_region + '.compute.amazonaws.com'
+      }}
+
+- name: Record addresses for a private host
+  when: not host_elastic_ip
+  ansible.builtin.set_fact:
+    controller_public_ip: ""
+    controller_private_ip: "{{ instance_info.instances[0].private_ip_address }}"
+    controller_hostname: >-
+      {{
+        instance_info.instances[0].private_dns_name
+        if instance_info.instances[0].private_dns_name | default('') | length > 0
+        else instance_info.instances[0].private_ip_address
       }}
 
 - name: Append this host to the result list
@@ -152,7 +172,9 @@
           'name': host_short_name,
           'instance_name': instance_name,
           'instance_id': controller_instance_id,
+          'elastic_ip': host_elastic_ip,
           'public_ip': controller_public_ip,
+          'private_ip': controller_private_ip,
           'hostname': controller_hostname,
           'architecture': host_architecture,
           'instance_type': resolved_instance_type,

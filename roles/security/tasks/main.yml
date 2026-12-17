@@ -24,11 +24,6 @@
         cidr_ip: "{{ operator_cidr }}"
         rule_desc: Operator HTTPS
       - proto: tcp
-        from_port: 443
-        to_port: 443
-        cidr_ip: "{{ vpc_cidr }}"
-        rule_desc: VPC clients to platform gateway
-      - proto: tcp
         from_port: 27199
         to_port: 27199
         cidr_ip: "{{ operator_cidr }}"
@@ -38,6 +33,10 @@
         to_port: 8446
         cidr_ip: "{{ operator_cidr }}"
         rule_desc: Installer to gateway API
+      - proto: all
+        cidr_ip: "{{ vpc_cidr }}"
+        rule_desc: Intra-VPC SSH and platform traffic
+
     rules_egress:
       - proto: all
         cidr_ip: 0.0.0.0/0
